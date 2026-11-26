@@ -49,12 +49,12 @@ Konsekuensi untuk desain versi 1: **semua logika ada di CLI TypeScript yang berd
 dlmm-lp-agent/
 ├── CLAUDE.md                 aturan agent saat dipakai sehari-hari
 ├── docs/DESIGN.md            dokumen ini
-├── .env.example              JUPITER_API_KEY, GMGN_API_KEY, RPC_URL
+├── .env.example              JUPITER_API_KEY, RPC_URL
 ├── config/
 │   └── modes.json            semua angka ambang per mode dan preset
 ├── .claude/commands/         perintah slash Claude Code
 ├── src/
-│   ├── sources/              klien API + cache: meteora, jupiter, gmgn, defillama, rpc
+│   ├── sources/              klien API + cache: meteora, jupiter, defillama, rpc
 │   ├── metrics/              volatilitas, trend, RSI, Bollinger, support, skor aktivitas,
 │   │                         tiruan JupShield, active TVL, jumlah LP
 │   ├── screening/            gerbang, filter per mode, ranking, pilih pool, setup, rencana exit
@@ -73,7 +73,6 @@ dlmm-lp-agent/
 | --- | --- | --- |
 | Meteora DLMM Data API (`https://dlmm.datapi.meteora.ag`) | Daftar pool, metrik per jendela waktu, config pool, data token dasar, candle OHLCV, volume historis. Versi 2: portofolio dan posisi per wallet | Publik, tanpa key, batas sekitar 30 request/detik |
 | Jupiter Tokens API v2 (`https://api.jup.ag/tokens/v2`) | Organic score, holder, audit token, mcap, pool pertama (umur token), token trending dan baru | Header `x-api-key` (gratis dari portal Jupiter) |
-| GMGN Agent API | Total fees per token (penanda trader manusia vs bot) | API key read-only |
 | DefiLlama (`https://api.llama.fi`) | Pendapatan protokol untuk mode mingguan | Publik |
 | RPC Solana (`RPC_URL`) | Jumlah LP unik per pool dan active TVL | Paket gratis (misalnya Helius) cukup untuk versi 1 |
 | Web search Claude Code | Berita dan sosial | Bawaan Claude Code |
@@ -96,9 +95,14 @@ Hal yang harus diverifikasi saat implementasi:
 
 Untuk menemukan kandidat juga tersedia `GET /tokens/v2/{category}/{interval}` (misalnya `toptrending/1h`) dan `GET /tokens/v2/recent`.
 
-### 4.3 GMGN
+### 4.3 Penanda trader manusia vs bot (pengganti GMGN)
 
-Gunakan Agent API resmi GMGN dengan key read-only. Endpoint persis untuk total fees per token harus dicek dari dokumentasi GMGN saat implementasi. Kalau GMGN tidak tersedia atau gagal, kolom total fees dikosongkan dan diberi catatan, scan tetap jalan.
+Rencana awal memakai total fees dari GMGN, tapi API key gratis GMGN mensyaratkan saldo minimal 100 USD di akun, jadi **GMGN tidak dipakai di versi 1**. Fungsinya diganti data organik dari Jupiter `stats5m`/`stats1h` `[turunan]`:
+
+- **Porsi volume organik** = `(buyOrganicVolume + sellOrganicVolume) / (buyVolume + sellVolume)`.
+- **Jumlah pembeli organik** = `numOrganicBuyers`, dibanding `numTraders`.
+
+Ambang keduanya di config. GMGN bisa ditambahkan lagi nanti sebagai sumber opsional kalau Rifan sudah memenuhi syarat saldo; desain sumber data harus memungkinkan itu tanpa mengubah logika screening.
 
 ### 4.4 RPC (dipakai sejak versi 1)
 
@@ -146,7 +150,7 @@ Empat konfigurasi: `menit`, `jam_standar`, `jam_tidur`, `mingguan`.
 - Hold 2–15 menit, Rifan harus standby.
 - Kandidat: token baru dan trending.
 - Jendela data: 5 menit.
-- Pemicu: volume 5 menit > 200.000 USD. Total fees tinggi (ambang di config).
+- Pemicu: volume 5 menit > 200.000 USD. Aktivitas organik tinggi (porsi volume organik dan pembeli organik, lihat 4.3).
 - Ranking: volume.
 - Setup: single sided SOL, shape **spot** `[turunan]`, range tetap sekitar −30% dari harga sekarang.
 
@@ -293,7 +297,7 @@ Per mode: jumlah rekomendasi, sebaran kategori, perbandingan token yang diambil 
   "cache": { "lpCountTtlMin": 30, "activeTvlTtlMin": 5 },
   "support": { "swingN": 3, "touchTolerancePct": 1.5, "minTouches": 2, "bufferPct": 2 },
   "modes": {
-    "menit": { "window": "5m", "volume5mMin": 200000, "gateFailBehavior": "label", "shape": "spot", "rangePct": -30, "takeProfitPct": [10, 20], "maxHoldMin": 15, "checkpoints": ["15m", "1h"] },
+    "menit": { "window": "5m", "volume5mMin": 200000, "organicVolumeShareMin": 0.2, "organicBuyersMin": 20, "gateFailBehavior": "label", "shape": "spot", "rangePct": -30, "takeProfitPct": [10, 20], "maxHoldMin": 15, "checkpoints": ["15m", "1h"] },
     "jam_standar": { "window": "30m", "feeActiveTvlMinPct": 0.2, "volatilityPct": [2, 4], "shape": "bid-ask", "rangeClampPct": [-10, -60], "takeProfitPct": [3, 5], "warnFeeActiveTvlPct": 0.1, "binStep": 100, "baseFeePct": 2, "checkpoints": ["4h", "24h"] },
     "jam_tidur": { "window": "1h", "mcapMin": 2000000, "minAgeHours": 6, "poolFeePct": [2, 10], "rangePct": [-74, -95], "cutPct": -74, "holdIfMcapAbove": 4000000, "activityWarnRatio": 0.25, "checkpoints": ["24h", "3d"] },
     "mingguan": { "window": "24h", "mcapMin": 50000000, "volume24hMin": 5000000, "binStep": 20, "baseFeePct": 0.2, "rangeMaxPct": -70, "takeProfitPct": [10, 20], "checkpoints": ["7d", "14d"] }
@@ -383,7 +387,6 @@ Semua mode tetap selesai di versi 1. Urutan ini hanya untuk mengurangi risiko:
 
 - Ketersediaan jendela 5 menit di respons `/pools` Meteora.
 - Rumus active TVL yang paling mendekati angka di halaman Meteora.
-- Endpoint GMGN untuk total fees per token.
 - Cara mendeteksi bin array yang belum ada (peringatan rent) lewat SDK.
 - Batas jumlah bin per posisi di SDK saat ini, terutama untuk range dalam preset ditinggal tidur.
 - Field DefiLlama untuk pendapatan protokol dan cara memetakan token ke protokol.
